@@ -99,6 +99,7 @@ Tests: `swift test --package-path Packages/GuldrCore` for the domain, and the `G
 - Workflow, versioning and Definition of Done: [`docs/WORKFLOW.md`](docs/WORKFLOW.md)
 - Roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md)
 - v1.0 delivery plan: [`docs/plan/v1.0.md`](docs/plan/v1.0.md)
+- v1.1 delivery plan (draft): [`docs/plan/v1.1.md`](docs/plan/v1.1.md)
 - Architecture decisions: [`docs/decisions/`](docs/decisions/)
 - Privacy policy and support: [`docs/PRIVACY.md`](docs/PRIVACY.md), [`docs/SUPPORT.md`](docs/SUPPORT.md)
 - Project bootstrap: [`docs/setup/BOOTSTRAP.md`](docs/setup/BOOTSTRAP.md)

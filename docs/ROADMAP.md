@@ -39,7 +39,7 @@ Released on the [App Store](https://apps.apple.com/app/id6826453592) on 2026-11-
 
 ## v1.1 — Your data, safe on every device
 
-Next. One theme: nothing the user logs can be lost, and it follows them to every iPhone they own. Planned after the v1.0 launch in its own plan document, with a new ADR for sync.
+Next. One theme: nothing the user logs can be lost, and it follows them to every iPhone they own. Step-by-step delivery: [`plan/v1.1.md`](plan/v1.1.md) (draft); sync is decided in [ADR 017](decisions/017-icloud-sync.md) (Proposed).
 
 ### Sync and backup
 - [ ] **iCloud sync** through CloudKit's private database (`iCloud.com.argudev.guldr`). The v1.0 models are already CloudKit-compatible ([ADR 007](decisions/007-persistence-and-widget-data.md)), so there is no data migration and existing data uploads when sync turns on. The work is what a second device brings:
