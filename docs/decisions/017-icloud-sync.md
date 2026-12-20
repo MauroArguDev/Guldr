@@ -1,0 +1,112 @@
+# 017 — iCloud sync through SwiftData's CloudKit mirroring, with deterministic merging
+
+- **Status:** Proposed
+- **Date:** 2026-12-20
+
+## Context
+
+v1.1's theme is that nothing the user logs can be lost, and that it follows them to every iPhone they own ([roadmap](../ROADMAP.md#v11--your-data-safe-on-every-device)). v1.0 prepared for it:
+
+- the models follow CloudKit's rules: no unique attributes, optional relationships, a default for every property ([ADR 007](007-persistence-and-widget-data.md));
+- the iCloud container `iCloud.com.argudev.guldr` is reserved but not added ([ADR 002](002-identifiers.md));
+- duplicate `LoggedDay` and `EarnedAchievement` records are already harmless, since they're read as a set or collapse to the highest tier ([ADR 012](012-logging-streak.md), [ADR 013](013-achievements.md)).
+
+Turning sync on is one line in `PersistenceController`. What a second device brings is the real work:
+
+- **Duplicate seeds.** Each device seeds the default categories before the first import arrives, so after sync every default exists twice, each copy with its own transactions and budgets.
+- **Duplicate budgets.** Two devices can set a limit for the same category and month.
+- **Settings don't sync.** They live in the App Group's `UserDefaults` ([ADR 010](010-app-settings-storage.md)), including the active currency and the starting balances ([ADR 016](016-starting-balance.md)), which change what every total means.
+- **Dependents go stale.** The widget, budget alerts, the streak and achievements refresh after local saves (`DataChangeNotifier`), not after a remote change.
+- **iCloud can fail.** It can be signed out, full, restricted or switched to another account, and the user must understand what that means for their data.
+- **The schema becomes permanent.** Once the CloudKit schema is deployed to production, record types and fields can't be deleted or renamed and a field's type can't change; only additions are allowed. v1.2 adds accounts, credit cards and transfers ([ADR 015](015-gold-accounts-cards-receipts.md)).
+
+## Decision
+
+**Sync the existing SwiftData store with the CloudKit private database through SwiftData's built-in mirroring. Settings that change what the numbers mean follow the iCloud account through the key-value store. After every import, a deterministic, idempotent merge in `GuldrCore` removes the duplicates a second device creates.**
+
+Points marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike** are checked in the v1.1 plan's spike phase before this ADR is accepted.
+
+### Store and container
+
+- **Configuration:** the app opens the store with `cloudKitDatabase: .private("iCloud.com.argudev.guldr")`. Same file, same App Group, same migration plan. There is no data migration: existing records upload on the first sync.
+- **The widget doesn't sync.** It keeps opening the same file read-only with `cloudKitDatabase: .none`. Only the app mirrors, so there's one writer and one CloudKit client. **Spike:** that the widget can still open a store the app opens with CloudKit and history tracking.
+- **Capabilities (author, in Xcode):** iCloud with CloudKit and the `iCloud.com.argudev.guldr` container, iCloud key-value storage, and Background Modes › Remote notifications, so CloudKit's silent pushes can wake the app to import.
+- **Tests and previews:** `.inMemory` keeps `cloudKitDatabase: .none`. Nothing in `swift test` touches CloudKit.
+
+### Turning sync on and off
+
+- **Proposed:** sync is on whenever an iCloud account is available and the user hasn't turned it off, with a **Settings › iCloud sync** switch.
+  - New users read one line about it in onboarding.
+  - Existing v1.0 users see a one-time card on Home, like the starting balance card, before their data starts uploading.
+- **Turning it off** reopens the container without CloudKit. Data stays on the device and in iCloud. Removing the copy in iCloud is a separate, explicit action. **Proposed:** keep that action out of v1.1 and point to Settings › Apple Account › iCloud › Manage Storage.
+- **The account:** the app checks `CKContainer.accountStatus()` at launch and on `CKAccountChanged`. **Spike:** what the mirroring does with local data when the account signs out or changes. Whatever it does, Guldr never deletes local data silently, and it tells the user what happened.
+
+### Merging what two devices create
+
+A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at launch. It is pure logic over a `ModelContext`, so it's tested with in-memory stores that simulate two devices. Two rules make it safe to run on several devices at the same time:
+
+- **Deterministic:** every device picks the same survivor, so two devices merging at once converge instead of deleting each other's choice.
+- **Idempotent:** running it twice changes nothing the second time.
+
+| Duplicate | Rule |
+|---|---|
+| **Default categories** (same `systemKey`) | The survivor is the copy with the smallest `id`. Transactions and budgets move to it, then the other copies are deleted. If a losing copy was customized (renamed, new symbol or color, archived) and the survivor wasn't, the customization moves to the survivor. **Proposed:** when both were customized, the most recently edited one wins, which needs `updatedAt` (below). |
+| **Custom categories** with the same name and kind | **Proposed:** not merged. Two people can create "Coffee" on purpose, and merging can't be undone. The user can archive one by hand. |
+| **Budgets** (same category, month and currency, after merging categories) | **Proposed:** the most recently edited limit wins, ties broken by the smallest `id`. |
+| **Logged days** (same `dayKey`) | Already harmless. Extra copies are deleted to keep the store small, keeping the earliest `loggedAt`. |
+| **Earned achievements** (same achievement) | Already collapse to the highest tier. Extra records are deleted, keeping the highest tier and its earliest `earnedAt`. |
+| **Transactions** | Never merged. Two identical expenses on the same day can both be real. |
+
+**Proposed: `SchemaV4` adds `updatedAt` to `Category` and `Budget`,** a lightweight stage with a default, so "most recently edited" has data behind it. `Transaction` already has one.
+
+### Settings that follow the account
+
+`AppSettings` stays the one place the app and the widget read settings from. A `SettingsSync` service in the app mirrors chosen keys between it and `NSUbiquitousKeyValueStore`: local changes are written to both, and `didChangeExternallyNotification` writes remote changes back into the App Group's defaults. The widget never touches the key-value store, since an extension doesn't share the app's store by default.
+
+| Follows the iCloud account | Stays on each device |
+|---|---|
+| Active currency | First launch completed |
+| Starting balances per currency | Face ID lock and grace period |
+| Show streak | Hide amounts in widgets |
+| Streak milestones already celebrated | Daily reminder on/off and time |
+| Dismissed recap month | Budget alerts on/off and which ones were sent |
+
+- **Starting balances** sync well as stored today: the stored value is the typed amount minus the net of the transactions in that currency ([ADR 016](016-starting-balance.md)), so once the transactions have synced every device shows the same balance. The key-value store is last-writer-wins per key, which is the behavior wanted when the user adjusts the balance on two phones.
+- **Proposed:** budget alerts stay per device, so each phone can notify. Syncing which alerts were sent would stop the second phone from repeating them, but it would also stop it from alerting at all if the first phone is in a drawer.
+- **A second device:** first launch is still per device, but when iCloud already has Guldr data, onboarding skips the currency and starting balance screens and says the data is on its way. **Spike:** how long the first import takes with 5,000 transactions.
+
+### Keeping dependents fresh
+
+- On each remote change notification, the app runs `SyncMerge` and then the same refresh as a local save: `DataChangeNotifier.dataDidChange()`, which reloads the widget and re-evaluates budget alerts, plus the streak and achievements.
+- The screens read the main context through SwiftData queries, so they update on their own.
+
+### Sync state and failures
+
+- **Settings › iCloud sync** shows the state: on, syncing, last synced, off, or a problem with the reason, such as iCloud signed out, iCloud full or Guldr turned off in the iPhone's iCloud settings. **Spike:** that `NSPersistentCloudKitContainer.eventChangedNotification` is posted for a SwiftData container. Without it, the screen falls back to the account status and the time of the last remote change.
+- No alerts or banners while sync works. A problem is shown in Settings, and once on Home if it lasts more than a day. **Proposed**, since it's a UX call.
+- **Delete all data** says that it erases every device signed in to the same iCloud account, because deletions sync.
+
+### The CloudKit schema
+
+- During development, records sync to CloudKit's development environment, which creates the record types. **Spike:** whether a SwiftData container creates every type and field, or whether a debug-only call to `initializeCloudKitSchema()` on an equivalent `NSPersistentCloudKitContainer` is needed.
+- **Before the v1.1 submission,** the author deploys the schema to production in the CloudKit Console. That's a step in the release phase, not something code can do.
+- **Before deploying,** every model and field is reviewed against v1.2 ([ADR 015](015-gold-accounts-cards-receipts.md)): accounts, credit cards and transfers can be added later as new types and fields, but nothing deployed can be renamed, removed or retyped. The review looks for fields that v1.2 would want to change, not for v1.2's models themselves.
+
+## Alternatives considered
+
+- **`NSPersistentCloudKitContainer` with Core Data.** More control and documented events, but it means rewriting the persistence layer and the models that v1.0 built in SwiftData. SwiftData mirrors through the same machinery, so what it lacks can be read from that machinery where needed.
+- **Hand-written CloudKit sync with `CKSyncEngine`.** Full control over conflicts and record names, so no duplicate seeds, but it's a second model layer to keep in step with SwiftData, plus change tracking, retries and tests for all of it. Too much for one person in one release.
+- **Deterministic IDs for the default categories, instead of merging.** CloudKit's record names come from Core Data's object IDs, not from the `id` property, so two devices still create two records. Merging is needed anyway.
+- **Waiting for the first import before seeding.** Fragile: a new device offline, or with iCloud off, would have no categories to log with.
+- **Settings in a synced SwiftData model.** The single-row model problem from ADR 010: each device creates its own row before syncing, so it needs a merge of its own, and every new setting needs a migration.
+- **Syncing every setting.** Face ID, reminders and widget privacy belong to the phone in the user's hand: a lock wanted on one phone may not be wanted on another, and a synced reminder would ring on both at once.
+- **Backup only (CSV, or a file in iCloud Drive), no sync.** Simpler, and it covers losing the phone, but not the second device. CSV import ships in v1.1 anyway, as the backup that doesn't depend on iCloud.
+
+## Consequences
+
+- **Privacy:** data stays on the device and in the user's own iCloud private database, which the developer can't read. The App Store label stays **Data Not Collected**. The privacy policy, the README and the App Store text say where data lives.
+- **Merging is the riskiest code in v1.1.** It deletes records, so it's covered by tests for every row of the table above, including two devices merging at the same time, and it never touches transactions.
+- **Two-device testing is manual.** CloudKit can't run in `swift test`. The plan has a test matrix on two physical devices, or a device and a simulator signed in to a test iCloud account.
+- **The schema deploy is a release step for the author,** and from then on every model change is additive.
+- **Notification budget:** nothing new; budget alerts, the daily reminder and v1.1's subscription reminders still share iOS's 64 pending local notifications.
+- **v1.2:** the starting balances move from the key-value store into the first account's opening balance in a one-time migration, which runs on every device and has to be idempotent as well.
