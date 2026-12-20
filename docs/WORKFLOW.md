@@ -41,8 +41,9 @@ Examples: `feat/budget-ring`, `fix/widget-refresh`, `chore/swiftlint`.
 ## Commits
 
 - [Conventional Commits](https://www.conventionalcommits.org/), in English, imperative mood, lowercase: `feat: add monthly budget ring`.
-- One logical step per commit. A commit should build on its own.
-- Explain the *why* in the body when it isn't obvious from the diff.
+- One line of 75 characters or fewer, saying specifically what changed. No body and no trailers, including `Co-Authored-By`.
+- Small commits: one logical step each, easy to review on its own. A commit should build on its own.
+- The *why*, when it isn't obvious from the diff, goes in the pull request description.
 
 ## Pull requests
 
