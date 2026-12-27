@@ -24,7 +24,7 @@ Turning sync on is one line in `PersistenceController`. What a second device bri
 
 **Sync the existing SwiftData store with the CloudKit private database through SwiftData's built-in mirroring. Settings that change what the numbers mean follow the iCloud account through the key-value store. After every import, a deterministic, idempotent merge in `GuldrCore` removes the duplicates a second device creates.**
 
-Points marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike** are checked in the v1.1 plan's spike phase before this ADR is accepted.
+Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1.1 plan's decisions](../plan/v1.1.md#decisions-for-the-author). Points still marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike** are checked in the v1.1 plan's spike phase before this ADR is accepted.
 
 ### Store and container
 
@@ -35,7 +35,7 @@ Points marked **Proposed** are Claude Code's recommendation and wait for the aut
 
 ### Turning sync on and off
 
-- **Proposed:** sync is on whenever an iCloud account is available and the user hasn't turned it off, with a **Settings › iCloud sync** switch.
+- **D1:** sync is on whenever an iCloud account is available and the user hasn't turned it off, with a **Settings › iCloud sync** switch.
   - New users read one line about it in onboarding.
   - Existing v1.0 users see a one-time card on Home, like the starting balance card, before their data starts uploading.
 - **Turning it off** reopens the container without CloudKit. Data stays on the device and in iCloud. Removing the copy in iCloud is a separate, explicit action. **Proposed:** keep that action out of v1.1 and point to Settings › Apple Account › iCloud › Manage Storage.
@@ -50,14 +50,14 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 
 | Duplicate | Rule |
 |---|---|
-| **Default categories** (same `systemKey`) | The survivor is the copy with the smallest `id`. Transactions and budgets move to it, then the other copies are deleted. If a losing copy was customized (renamed, new symbol or color, archived) and the survivor wasn't, the customization moves to the survivor. **Proposed:** when both were customized, the most recently edited one wins, which needs `updatedAt` (below). |
-| **Custom categories** with the same name and kind | **Proposed:** not merged. Two people can create "Coffee" on purpose, and merging can't be undone. The user can archive one by hand. |
-| **Budgets** (same category, month and currency, after merging categories) | **Proposed:** the most recently edited limit wins, ties broken by the smallest `id`. |
+| **Default categories** (same `systemKey`) | The survivor is the copy with the smallest `id`. Transactions and budgets move to it, then the other copies are deleted. If a losing copy was customized (renamed, new symbol or color, archived) and the survivor wasn't, the customization moves to the survivor. **D2:** when both were customized, the most recently edited one wins, which needs `updatedAt` (below). |
+| **Custom categories** with the same name and kind | **D3:** detected, never merged on their own; Guldr asks the user. Two people can create "Coffee" on purpose, and merging can't be undone. Names match ignoring case, accents and surrounding spaces; archived categories are left out. If the user merges, the same rules as for defaults apply: the smallest `id` survives, the most recently edited customization wins, transactions and budgets move, then budgets merge. **Not now** is remembered for that pair and follows the iCloud account, so no device asks again. |
+| **Budgets** (same category, month and currency, after merging categories) | **D2:** the most recently edited limit wins, ties broken by the smallest `id`. |
 | **Logged days** (same `dayKey`) | Already harmless. Extra copies are deleted to keep the store small, keeping the earliest `loggedAt`. |
 | **Earned achievements** (same achievement) | Already collapse to the highest tier. Extra records are deleted, keeping the highest tier and its earliest `earnedAt`. |
 | **Transactions** | Never merged. Two identical expenses on the same day can both be real. |
 
-**Proposed: `SchemaV4` adds `updatedAt` to `Category` and `Budget`,** a lightweight stage with a default, so "most recently edited" has data behind it. `Transaction` already has one.
+**D2: `SchemaV4` adds `updatedAt` to `Category` and `Budget`,** a lightweight stage with a default, so "most recently edited" has data behind it. `Transaction` already has one.
 
 ### Settings that follow the account
 
@@ -70,9 +70,10 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 | Show streak | Hide amounts in widgets |
 | Streak milestones already celebrated | Daily reminder on/off and time |
 | Dismissed recap month | Budget alerts on/off and which ones were sent |
+| Category pairs the user chose not to merge (D3) | |
 
 - **Starting balances** sync well as stored today: the stored value is the typed amount minus the net of the transactions in that currency ([ADR 016](016-starting-balance.md)), so once the transactions have synced every device shows the same balance. The key-value store is last-writer-wins per key, which is the behavior wanted when the user adjusts the balance on two phones.
-- **Proposed:** budget alerts stay per device, so each phone can notify. Syncing which alerts were sent would stop the second phone from repeating them, but it would also stop it from alerting at all if the first phone is in a drawer.
+- **D4:** budget alerts stay per device, so each phone can notify. Syncing which alerts were sent would stop the second phone from repeating them, but it would also stop it from alerting at all if the first phone is in a drawer.
 - **A second device:** first launch is still per device, but when iCloud already has Guldr data, onboarding skips the currency and starting balance screens and says the data is on its way. **Spike:** how long the first import takes with 5,000 transactions.
 
 ### Keeping dependents fresh
@@ -83,7 +84,7 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 ### Sync state and failures
 
 - **Settings › iCloud sync** shows the state: on, syncing, last synced, off, or a problem with the reason, such as iCloud signed out, iCloud full or Guldr turned off in the iPhone's iCloud settings. **Spike:** that `NSPersistentCloudKitContainer.eventChangedNotification` is posted for a SwiftData container. Without it, the screen falls back to the account status and the time of the last remote change.
-- No alerts or banners while sync works. A problem is shown in Settings, and once on Home if it lasts more than a day. **Proposed**, since it's a UX call.
+- No alerts or banners while sync works. A problem is shown in Settings, and once on Home if it lasts more than a day (**D5**).
 - **Delete all data** says that it erases every device signed in to the same iCloud account, because deletions sync.
 
 ### The CloudKit schema
