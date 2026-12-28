@@ -12,7 +12,6 @@ import SwiftUI
 struct GuldrApp: App {
 
     @State private var loader = AppDataLoader()
-    /// Created with the app, so a tap on a notification that launches Guldr reaches its delegate.
     @State private var notifications = UserNotificationService()
 
     var body: some Scene {
