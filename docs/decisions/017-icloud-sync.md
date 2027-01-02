@@ -1,6 +1,6 @@
 # 017 — iCloud sync through SwiftData's CloudKit mirroring, with deterministic merging
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 
 ## Context
@@ -24,7 +24,7 @@ Turning sync on is one line in `PersistenceController`. What a second device bri
 
 **Sync the existing SwiftData store with the CloudKit private database through SwiftData's built-in mirroring. Settings that change what the numbers mean follow the iCloud account through the key-value store. After every import, a deterministic, idempotent merge in `GuldrCore` removes the duplicates a second device creates.**
 
-Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1.1 plan's decisions](../plan/v1.1.md#decisions-for-the-author). Points still marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike result** were checked between 2026-12-27 and 2027-01-01 in two simulators signed in to the same iCloud account, never on a physical device.
+Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1.1 plan's decisions](../plan/v1.1.md#decisions-for-the-author). The rest was accepted by the author on 2027-01-01. Points marked **Spike result** were checked between 2026-12-27 and 2027-01-01 in two simulators signed in to the same iCloud account, never on a physical device.
 
 ### Store and container
 
@@ -38,7 +38,7 @@ Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1
 - **D1:** sync is on whenever an iCloud account is available and the user hasn't turned it off, with a **Settings › iCloud sync** switch.
   - New users read one line about it in onboarding.
   - Existing v1.0 users see a one-time card on Home, like the starting balance card, before their data starts uploading.
-- **Turning it off** reopens the container without CloudKit. Data stays on the device and in iCloud. Removing the copy in iCloud is a separate, explicit action. **Proposed:** keep that action out of v1.1 and point to Settings › Apple Account › iCloud › Manage Storage.
+- **Turning it off** reopens the container without CloudKit. Data stays on the device and in iCloud. Removing the copy in iCloud is a separate, explicit action. That action stays out of v1.1; Guldr points to Settings › Apple Account › iCloud › Manage Storage.
 - **The account:** the app checks `CKContainer.accountStatus()` before opening the store, and again on `CKAccountChanged`.
   - **Spike result (2027-01-01, simulator):** the mirroring deletes local data. After signing out of iCloud, a store with 8,651 transactions was still complete; opening it with CloudKit and no account emptied it in under a second, categories and budgets included, and Home looked like a new install. While the account was only *temporarily unavailable*, nothing was deleted.
   - **No account:** the app opens the store with `cloudKitDatabase: .none`, so the mirroring never runs without an account and the data should stay on the device. The spike saw the data intact until the store was opened with CloudKit; it didn't run this check itself.
@@ -82,7 +82,7 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 - **The first download blocks the screen (author, 2027-01-01).** While a device without transactions downloads what iCloud already has, a full-screen message says "Your data is on its way", so Guldr never looks empty or shows duplicates halfway.
   - It closes when the import has ended and `SyncMerge` has run.
   - **Only the first download blocks (author, 2027-01-01).** Later imports run on every return to the app, one took 30 seconds in the spike without bringing anything new, and the device already has data to show. They update the screens in place, and Settings › iCloud sync shows that it's syncing.
-  - **Proposed:** it never traps the user. If the import fails or there's no connection, it says so and lets them continue; after a minute it also offers **Continue**, and the download goes on in the background.
+  - **It never traps the user.** If the import fails or there's no connection, it says so and lets them continue; after a minute it also offers **Continue**, and the download goes on in the background.
   - **Delete all data** also clears the mark that says iCloud has data, so a new device doesn't wait for a download that won't come.
 
 ### Keeping dependents fresh
