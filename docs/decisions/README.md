@@ -29,3 +29,4 @@ Each file records one decision that shapes the project: the context, what was ch
 | [014](014-monetization.md) | Monetization from v1.2: a one-time Gold unlock and optional tips, no subscription | Superseded by 015 |
 | [015](015-gold-accounts-cards-receipts.md) | Gold adds unlimited accounts, credit cards and receipt scanning; two accounts and subscriptions stay free | Accepted |
 | [016](016-starting-balance.md) | Starting balance as a setting per currency, entered as what the user has today | Accepted |
+| [017](017-icloud-sync.md) | iCloud sync through SwiftData's CloudKit mirroring, with deterministic merging | Accepted |
