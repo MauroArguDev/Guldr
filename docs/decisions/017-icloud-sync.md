@@ -39,7 +39,11 @@ Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1
   - New users read one line about it in onboarding.
   - Existing v1.0 users see a one-time card on Home, like the starting balance card, before their data starts uploading.
 - **Turning it off** reopens the container without CloudKit. Data stays on the device and in iCloud. Removing the copy in iCloud is a separate, explicit action. **Proposed:** keep that action out of v1.1 and point to Settings › Apple Account › iCloud › Manage Storage.
-- **The account:** the app checks `CKContainer.accountStatus()` at launch and on `CKAccountChanged`. **Spike:** what the mirroring does with local data when the account signs out or changes. Whatever it does, Guldr never deletes local data silently, and it tells the user what happened.
+- **The account:** the app checks `CKContainer.accountStatus()` before opening the store, and again on `CKAccountChanged`.
+  - **Spike result (2027-01-01, simulator):** the mirroring deletes local data. After signing out of iCloud, a store with 8,651 transactions was still complete; opening it with CloudKit and no account emptied it in under a second, categories and budgets included, and Home looked like a new install. While the account was only *temporarily unavailable*, nothing was deleted.
+  - **No account:** the app opens the store with `cloudKitDatabase: .none`, so the mirroring never runs without an account and the data should stay on the device. The spike saw the data intact until the store was opened with CloudKit; it didn't run this check itself.
+  - **Telling the user:** Guldr says that sync stopped and where the data is: on this iPhone, in iCloud, or both. It's shown as soon as the app notices, without waiting for D5's day.
+  - **Accepted risk (author, 2027-01-01):** the check can't protect a store that is already open with CloudKit when the account signs out, or one opened after switching to another account. The mirroring may empty it, and a change that hadn't uploaded yet would be lost. What had uploaded stays in the iCloud account it came from. The spike tested neither case; the v1.1 plan's test matrix covers both.
 
 ### Merging what two devices create
 
@@ -101,12 +105,14 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 - **Waiting for the first import before seeding.** Fragile: a new device offline, or with iCloud off, would have no categories to log with.
 - **Settings in a synced SwiftData model.** The single-row model problem from ADR 010: each device creates its own row before syncing, so it needs a merge of its own, and every new setting needs a migration.
 - **Syncing every setting.** Face ID, reminders and widget privacy belong to the phone in the user's hand: a lock wanted on one phone may not be wanted on another, and a synced reminder would ring on both at once.
+- **A local safety copy of the store before the mirroring can empty it.** It would also cover signing out with the app open and switching accounts. Claude Code recommended it; the author decided against it on 2027-01-01. The trade-off: no second copy of the user's finances to keep fresh, restore and delete, in exchange for the accepted risk above.
 - **Backup only (CSV, or a file in iCloud Drive), no sync.** Simpler, and it covers losing the phone, but not the second device. CSV import ships in v1.1 anyway, as the backup that doesn't depend on iCloud.
 
 ## Consequences
 
 - **Privacy:** data stays on the device and in the user's own iCloud private database, which the developer can't read. The App Store label stays **Data Not Collected**. The privacy policy, the README and the App Store text say where data lives.
 - **Merging is the riskiest code in v1.1.** It deletes records, so it's covered by tests for every row of the table above, including two devices merging at the same time, and it never touches transactions.
+- **Signing out of iCloud can empty the device.** Guldr prevents it when it opens without an account, not while the store is already open with CloudKit (see *The account*).
 - **Two-device testing is manual.** CloudKit can't run in `swift test`. The plan has a test matrix on two physical devices, or a device and a simulator signed in to a test iCloud account.
 - **The schema deploy is a release step for the author,** and from then on every model change is additive.
 - **Notification budget:** nothing new; budget alerts, the daily reminder and v1.1's subscription reminders still share iOS's 64 pending local notifications.
