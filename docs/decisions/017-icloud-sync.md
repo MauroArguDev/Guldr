@@ -24,12 +24,12 @@ Turning sync on is one line in `PersistenceController`. What a second device bri
 
 **Sync the existing SwiftData store with the CloudKit private database through SwiftData's built-in mirroring. Settings that change what the numbers mean follow the iCloud account through the key-value store. After every import, a deterministic, idempotent merge in `GuldrCore` removes the duplicates a second device creates.**
 
-Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1.1 plan's decisions](../plan/v1.1.md#decisions-for-the-author). Points still marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike** are checked in the v1.1 plan's spike phase before this ADR is accepted.
+Points marked **D1**–**D7** are the author's calls of 2026-12-20, from the [v1.1 plan's decisions](../plan/v1.1.md#decisions-for-the-author). Points still marked **Proposed** are Claude Code's recommendation and wait for the author's call. Points marked **Spike result** were checked between 2026-12-27 and 2027-01-01 in two simulators signed in to the same iCloud account, never on a physical device.
 
 ### Store and container
 
-- **Configuration:** the app opens the store with `cloudKitDatabase: .private("iCloud.com.argudev.guldr")`. Same file, same App Group, same migration plan. There is no data migration: existing records upload on the first sync.
-- **The widget doesn't sync.** It keeps opening the same file read-only with `cloudKitDatabase: .none`. Only the app mirrors, so there's one writer and one CloudKit client. **Spike:** that the widget can still open a store the app opens with CloudKit and history tracking.
+- **Configuration:** the app opens the store with `cloudKitDatabase: .private("iCloud.com.argudev.guldr")`. Same file, same App Group, same migration plan. There is no data migration: existing records upload on the first sync. **Spike result:** confirmed; a store with 5,000 transactions uploaded in about 42 seconds.
+- **The widget doesn't sync.** It keeps opening the same file read-only with `cloudKitDatabase: .none`. Only the app mirrors, so there's one writer and one CloudKit client. **Spike result:** confirmed; the widget read the store, with the same transaction count as the app, while the app synced it.
 - **Capabilities (author, in Xcode):** iCloud with CloudKit and the `iCloud.com.argudev.guldr` container, iCloud key-value storage, and Background Modes › Remote notifications, so CloudKit's silent pushes can wake the app to import.
 - **Tests and previews:** `.inMemory` keeps `cloudKitDatabase: .none`. Nothing in `swift test` touches CloudKit.
 
@@ -78,22 +78,35 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 
 - **Starting balances** sync well as stored today: the stored value is the typed amount minus the net of the transactions in that currency ([ADR 016](016-starting-balance.md)), so once the transactions have synced every device shows the same balance. The key-value store is last-writer-wins per key, which is the behavior wanted when the user adjusts the balance on two phones.
 - **D4:** budget alerts stay per device, so each phone can notify. Syncing which alerts were sent would stop the second phone from repeating them, but it would also stop it from alerting at all if the first phone is in a drawer.
-- **A second device:** first launch is still per device, but when iCloud already has Guldr data, onboarding skips the currency and starting balance screens and says the data is on its way. **Spike:** how long the first import takes with 5,000 transactions.
+- **A second device:** first launch is still per device, but when iCloud already has Guldr data, onboarding skips the currency and starting balance screens and says the data is on its way. **Spike result:** the first import of 8,601 transactions took about 60 seconds, so the message has to hold for a minute or more.
 
 ### Keeping dependents fresh
 
-- On each remote change notification, the app runs `SyncMerge` and then the same refresh as a local save: `DataChangeNotifier.dataDidChange()`, which reloads the widget and re-evaluates budget alerts, plus the streak and achievements.
+- When an import ends, the app runs `SyncMerge` once and then the same refresh as a local save: `DataChangeNotifier.dataDidChange()`, which reloads the widget and re-evaluates budget alerts, plus the streak and achievements. **Spike result:** one import posts dozens of remote change notifications, so the trigger is the end of the import event, not each notification. An import can also end with nothing new, so a merge with nothing to do must return fast.
+- **Records can arrive incomplete.** **Spike result:** 3,600 transactions arrived without a category, most likely from an upload that was interrupted when the app was deleted. They show as uncategorized; nothing may assume a synced transaction has a category.
+- **When changes arrive.** **Spike result:** bringing the app back to the foreground imported a change in about 2 seconds. With both apps open, a change hadn't arrived after 80 seconds and no push was seen. That was one attempt in simulators, so live updates are checked on two devices in the v1.1 plan's test matrix, and nothing in the app promises them.
 - The screens read the main context through SwiftData queries, so they update on their own.
 
 ### Sync state and failures
 
-- **Settings › iCloud sync** shows the state: on, syncing, last synced, off, or a problem with the reason, such as iCloud signed out, iCloud full or Guldr turned off in the iPhone's iCloud settings. **Spike:** that `NSPersistentCloudKitContainer.eventChangedNotification` is posted for a SwiftData container. Without it, the screen falls back to the account status and the time of the last remote change.
+- **Settings › iCloud sync** shows the state: on, syncing, last synced, off, or a problem with the reason, such as iCloud signed out, iCloud full or Guldr turned off in the iPhone's iCloud settings. **Spike result:** `NSPersistentCloudKitContainer.eventChangedNotification` is posted for a SwiftData container, with setup, import and export events, their dates and their errors, so the screen reads its state from them.
 - No alerts or banners while sync works. A problem is shown in Settings, and once on Home if it lasts more than a day (**D5**).
 - **Delete all data** says that it erases every device signed in to the same iCloud account, because deletions sync.
 
 ### The CloudKit schema
 
-- During development, records sync to CloudKit's development environment, which creates the record types. **Spike:** whether a SwiftData container creates every type and field, or whether a debug-only call to `initializeCloudKitSchema()` on an equivalent `NSPersistentCloudKitContainer` is needed.
+- During development, records sync to CloudKit's development environment, which creates the record types. **Spike result:** syncing real records isn't enough. It creates only the fields that had a value to upload; `initializeCloudKitSchema()` on an equivalent `NSPersistentCloudKitContainer` added the rest:
+
+  | Record type | Fields after syncing | After `initializeCloudKitSchema()` |
+  |---|---|---|
+  | `CD_Budget` | 12 | 15 |
+  | `CD_Category` | 15 | 22 |
+  | `CD_EarnedAchievement` | 11 | 14 |
+  | `CD_LoggedDay` | 11 | 14 |
+  | `CD_Transaction` | 17 | 23 |
+
+  Each type gained one field per text property plus two. That matches the asset field the mirroring keeps for a text too long for a record, such as a long note, and its two move receipt fields; the names weren't checked in the console. Production accepts only deployed fields, so a schema deployed without them would reject those records.
+- **The app keeps a debug-only call to `initializeCloudKitSchema()`.** It runs after the last model change and before every deploy to production.
 - **Before the v1.1 submission,** the author deploys the schema to production in the CloudKit Console. That's a step in the release phase, not something code can do.
 - **Before deploying,** every model and field is reviewed against v1.2 ([ADR 015](015-gold-accounts-cards-receipts.md)): accounts, credit cards and transfers can be added later as new types and fields, but nothing deployed can be renamed, removed or retyped. The review looks for fields that v1.2 would want to change, not for v1.2's models themselves.
 
