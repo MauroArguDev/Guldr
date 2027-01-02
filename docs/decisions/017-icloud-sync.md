@@ -79,6 +79,11 @@ A `SyncMerge` type in `GuldrCore` runs after every remote import, and once at la
 - **Starting balances** sync well as stored today: the stored value is the typed amount minus the net of the transactions in that currency ([ADR 016](016-starting-balance.md)), so once the transactions have synced every device shows the same balance. The key-value store is last-writer-wins per key, which is the behavior wanted when the user adjusts the balance on two phones.
 - **D4:** budget alerts stay per device, so each phone can notify. Syncing which alerts were sent would stop the second phone from repeating them, but it would also stop it from alerting at all if the first phone is in a drawer.
 - **A second device:** first launch is still per device, but when iCloud already has Guldr data, onboarding skips the currency and starting balance screens and says the data is on its way. **Spike result:** the first import of 8,601 transactions took about 60 seconds, so the message has to hold for a minute or more.
+- **The first download blocks the screen (author, 2027-01-01).** While a device without transactions downloads what iCloud already has, a full-screen message says "Your data is on its way", so Guldr never looks empty or shows duplicates halfway.
+  - It closes when the import has ended and `SyncMerge` has run.
+  - **Only the first download blocks (author, 2027-01-01).** Later imports run on every return to the app, one took 30 seconds in the spike without bringing anything new, and the device already has data to show. They update the screens in place, and Settings › iCloud sync shows that it's syncing.
+  - **Proposed:** it never traps the user. If the import fails or there's no connection, it says so and lets them continue; after a minute it also offers **Continue**, and the download goes on in the background.
+  - **Delete all data** also clears the mark that says iCloud has data, so a new device doesn't wait for a download that won't come.
 
 ### Keeping dependents fresh
 
